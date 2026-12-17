@@ -22,8 +22,17 @@ inputs:
     description: Post or update the PR comment. With false, only the job summary is written.
     default: 'true'
   fail-on-destroy:
-    description: Fail the step when any unit destroys or replaces a resource. The comment is still posted.
+    description: Fail the step on destroys. true fails on any destroy or replace, protected only on protected-resources, false never. The comment is still posted.
     default: 'false'
+  protected-resources:
+    description: 'Resources whose destroy or replace is named in the comment: patterns on the resource type, address or previous address, where * matches any characters, separated by newlines, commas or spaces; or the aws-stateful preset.'
+    default: ''
+  report-file:
+    description: Run report written by Terragrunt's --report-file, in JSON or CSV. Units whose plan failed, or that were skipped because a dependency failed, are listed at the top of the comment.
+    default: ''
+  fail-on-failed-units:
+    description: Fail the step when the run report lists a unit whose plan failed or was skipped, or when report-file is set but missing. The comment is still posted.
+    default: 'true'
   security-checks:
     description: Flag security-sensitive AWS changes, such as ingress open to the internet or IAM wildcards.
     default: 'true'
@@ -44,6 +53,12 @@ outputs:
     description: true when at least one unit destroys or replaces a resource.
   changed-units:
     description: JSON array of the units with changes.
+  protected-destroys:
+    description: JSON array of the protected resources the plan destroys or replaces, each with unit, address and action.
+  has-failures:
+    description: true when the run report lists a unit whose plan failed or was skipped, or when report-file is set but missing.
+  failed-units:
+    description: JSON array of the units from the run report whose plan failed or was skipped, each with unit, result (failed or early exit) and, for a skipped unit, the dependency directory that failed; ref is set for runs over git refs.
   has-security-findings:
     description: true when the plan has at least one security-sensitive change.
   security-findings:

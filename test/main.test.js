@@ -98,3 +98,83 @@ test('security-checks false turns the findings off', async () => {
   });
   assert.match(await readFile(output, 'utf8'), /has-security-findings<<EOF_\w+\nfalse\n/);
 });
+
+test('fail-on-destroy protected fails only on protected resources', async () => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'tps-'));
+  const output = path.join(tmp, 'output');
+  await writeFile(output, '');
+  const env = (patterns) => ({
+    ...process.env,
+    'INPUT_PLAN-DIR': path.join(root, 'test/fixtures/stack'),
+    INPUT_COMMENT: 'false',
+    'INPUT_FAIL-ON-DESTROY': 'protected',
+    'INPUT_PROTECTED-RESOURCES': patterns,
+    GITHUB_OUTPUT: output,
+  });
+
+  const err = await run(process.execPath, [path.join(root, 'src/main.js')], { env: env('terraform_data.service') }).catch((e) => e);
+  assert.equal(err.code, 1);
+  assert.match(err.stdout, /::error::The plan destroys or replaces 1 protected resource: app: terraform_data\.service\./);
+  assert.match(await readFile(output, 'utf8'), /protected-destroys<<EOF_\w+\n\[\{"unit":"app","address":"terraform_data\.service","action":"replace"\}\]\n/);
+
+  // The other destroys in the plan don't match, so the step passes.
+  await run(process.execPath, [path.join(root, 'src/main.js')], { env: env('aws-stateful') });
+});
+
+test('fail-on-destroy rejects unknown values', async () => {
+  const err = await run(process.execPath, [path.join(root, 'src/main.js')], {
+    env: { ...process.env, 'INPUT_PLAN-DIR': path.join(root, 'test/fixtures/stack'), INPUT_COMMENT: 'false', 'INPUT_FAIL-ON-DESTROY': 'yes' },
+  }).catch((e) => e);
+  assert.equal(err.code, 1);
+  assert.match(err.stdout, /fail-on-destroy must be true, false or protected/);
+});
+
+test('lists failed units from the run report and fails the step', async () => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'tps-'));
+  const output = path.join(tmp, 'output');
+  const summary = path.join(tmp, 'summary.md');
+  await writeFile(output, '');
+  await writeFile(summary, '');
+
+  const err = await run(process.execPath, [path.join(root, 'src/main.js')], {
+    env: {
+      ...process.env,
+      'INPUT_PLAN-DIR': path.join(root, 'test/fixtures/stack'),
+      'INPUT_REPORT-FILE': path.join(root, 'test/fixtures/report/report.csv'),
+      INPUT_COMMENT: 'false',
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: summary,
+    },
+  }).catch((e) => e);
+
+  assert.equal(err.code, 1);
+  assert.match(err.stdout, /::error::2 units did not finish the plan: broken, downstream\./);
+  const outputs = await readFile(output, 'utf8');
+  assert.match(outputs, /has-failures<<EOF_\w+\ntrue\n/);
+  assert.match(outputs, /failed-units<<EOF_\w+\n\[\{"unit":"broken","result":"failed"\},\{"unit":"downstream","result":"early exit","dependency":"broken"\}\]\n/);
+  assert.match(await readFile(summary, 'utf8'), /\*\*2 units did not finish the plan\*\*/);
+});
+
+test('fail-on-failed-units false only reports; a missing report and plan-dir still comment', async () => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'tps-'));
+  const output = path.join(tmp, 'output');
+  const summary = path.join(tmp, 'summary.md');
+  await writeFile(output, '');
+  await writeFile(summary, '');
+
+  const { stdout } = await run(process.execPath, [path.join(root, 'src/main.js')], {
+    env: {
+      ...process.env,
+      'INPUT_PLAN-DIR': path.join(tmp, 'out'),
+      'INPUT_REPORT-FILE': path.join(tmp, 'report.json'),
+      'INPUT_FAIL-ON-FAILED-UNITS': 'false',
+      INPUT_COMMENT: 'false',
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: summary,
+    },
+  });
+
+  assert.match(stdout, /::warning::The run report .*report\.json was not found/);
+  assert.match(await readFile(output, 'utf8'), /has-failures<<EOF_\w+\ntrue\n/);
+  assert.match(await readFile(summary, 'utf8'), /run report was not found/);
+});
